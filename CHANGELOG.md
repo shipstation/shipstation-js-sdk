@@ -1,3 +1,9 @@
+## [1.8.1](https://github.com/shipstation/shipstation-js-sdk/compare/v1.8.0...v1.8.1) (2026-11-30)
+
+### Bug Fixes
+
+* validate spec before codegen to prevent code injection ([#40](https://github.com/shipstation/shipstation-js-sdk/issues/40)) ([939358a](https://github.com/shipstation/shipstation-js-sdk/commit/939358aac1d01a51826047399064688371de87e1))
+
 ## [1.8.0](https://github.com/shipstation/shipstation-js-sdk/compare/v1.7.0...v1.8.0) (2026-11-11)
 
 ### Features
