@@ -21347,9 +21347,10 @@ components:
         shipments:
           type: array
           minItems: 1
+          maxItems: 100
           items:
             $ref: '#/components/schemas/create_shipment_request'
-          description: Array of shipments to create
+          description: Array of shipments to create. You can include up to 100 shipments in a single request.
     create_shipment_request:
       title: create_shipment_request
       type: object
