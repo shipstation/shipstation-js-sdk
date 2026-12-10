@@ -4,7 +4,7 @@
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -42,6 +42,16 @@ const baseSpec = (overrides = {}) => ({
     },
     ...overrides,
 });
+
+/**
+ * @param {import('node:test').TestContext} t
+ * @returns {string} a temporary directory removed when the test ends
+ */
+const tempDir = (t) => {
+    const dir = mkdtempSync(join(tmpdir(), 'check-spec-'));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    return dir;
+};
 
 const check = (spec) => checkSpec(Buffer.from(typeof spec === 'string' ? spec : JSON.stringify(spec)));
 const clone = (value) => structuredClone(value);
@@ -229,8 +239,8 @@ test('only OpenAPI 3.0.x and 3.1.x versions are accepted', () => {
     }
 });
 
-test('the CLI writes nothing for a Swagger 2.0 document', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'check-spec-'));
+test('the CLI writes nothing for a Swagger 2.0 document', (t) => {
+    const dir = tempDir(t);
     const spec = join(dir, 'swagger.yaml');
     writeFileSync(spec, JSON.stringify(swaggerSpec()));
 
@@ -301,8 +311,13 @@ test('a schema property named like a free-text field is still checked', () => {
     rejected(header, 'backslash or control character');
 });
 
-test('backslashes and line breaks are allowed in description, summary, pattern and examples', () => {
+test('backslashes and line breaks are allowed in description, summary, title, pattern, examples and scopes', () => {
     const spec = clone(baseSpec());
+    spec.components.schemas.thing.title = 'Thing\nC:\\things';
+    spec.components.securitySchemes.oauth = {
+        type: 'oauth2',
+        flows: { clientCredentials: { tokenUrl: 'https://x.test/t', scopes: { read: 'Read C:\\ files\nand more' } } },
+    };
     const operation = spec.paths['/v2/things/{thing_id}'].get;
     operation.summary = 'C:\\path\nnext line';
     operation.description = 'a \\ b\nc';
@@ -354,7 +369,7 @@ test('references that do not name a components entry are rejected wherever they 
         rejected(mapping, 'reference');
     }
 
-    for (const value of [1, true]) {
+    for (const value of [1, true, null, ['#/components/schemas/thing'], { a: 1 }]) {
         const spec = clone(baseSpec());
         spec.components.schemas.thing.properties.id = { $ref: value };
         rejected(spec, 'reference');
@@ -384,6 +399,48 @@ test('keywords that change reference resolution are rejected', () => {
         rejected(spec, key);
     }
     rejected(baseSpec({ jsonSchemaDialect: 'https://x.test/dialect' }), 'jsonSchemaDialect');
+});
+
+test('enum and const string values are rejected in schemas whose type is not string-only', () => {
+    const payload = '0 + Number(eval("globalThis.x = 1"))';
+    const property = (schema) => {
+        const spec = clone(baseSpec());
+        spec.components.schemas.thing.properties.value = schema;
+        return spec;
+    };
+
+    for (const type of ['number', 'integer', 'boolean', ['number', 'null'], ['string', 'number']]) {
+        rejected(property({ type, enum: [1, payload], 'x-enum-varnames': ['One', 'Two'] }), 'schema type');
+        rejected(property({ type, const: payload }), 'schema type');
+    }
+    rejected(property({ type: 'array', items: { type: 'number', enum: [1, payload] } }), 'schema type');
+    rejected(property({ enum: [1, payload] }), 'schema type');
+
+    const parameter = clone(baseSpec());
+    parameter.paths['/v2/things/{thing_id}'].get.parameters.push({
+        name: 'n',
+        in: 'query',
+        schema: { type: 'integer', enum: [1, payload] },
+    });
+    rejected(parameter, 'schema type');
+
+    for (const value of [{ a: 1 }, [1]]) {
+        rejected(property({ type: 'number', enum: [value] }), 'must be a string, number, boolean or null');
+    }
+});
+
+test('enum and const values that match their schema type are accepted', () => {
+    const spec = clone(baseSpec());
+    spec.components.schemas.thing.properties = {
+        status: { type: 'string', enum: ['a', 'b'] },
+        nullable: { type: ['string', 'null'], enum: ['a', null] },
+        level: { type: 'integer', enum: [1, 2] },
+        flag: { type: 'boolean', const: true },
+        untyped: { enum: ['a', 'b', null] },
+        mixedNumbers: { enum: [1, 2.5, null] },
+        enum: { type: 'object', properties: { const: { type: 'string' } } },
+    };
+    assert.equal(check(spec).errors, undefined);
 });
 
 test('components references, bare mapping names and a property named "$ref" are accepted', () => {
@@ -443,8 +500,8 @@ test('"*/" is neutralised in every string and key of the generator input', () =>
     assert.deepEqual([document.n, document.t, document.z], [1, true, null]);
 });
 
-test('the CLI writes the validated JSON on success and nothing on rejection', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'check-spec-'));
+test('the CLI writes the validated JSON on success and nothing on rejection', (t) => {
+    const dir = tempDir(t);
     const good = join(dir, 'good.yaml');
     const bad = join(dir, 'bad.yaml');
     writeFileSync(good, JSON.stringify(baseSpec()));

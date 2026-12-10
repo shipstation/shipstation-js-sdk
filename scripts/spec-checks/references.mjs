@@ -1,3 +1,5 @@
+import { NAME_MAPS } from './name-maps.mjs';
+
 /**
  * The generator resolves references itself, so a reference may only lead to a place the other checks read:
  * one entry of `components`, by name. Anything else (a URL, a file, `#/x-anything`) reaches the generator unchecked.
@@ -40,20 +42,22 @@ const checkMapping = (path, mapping) =>
 /**
  * @param {unknown} node any value of the parsed spec
  * @param {string} path where `node` sits in the spec, used in the messages
+ * @param {boolean} childrenAreNames whether the keys of `node` are names rather than keywords
  * @returns {string[]}
  */
-function walk(node, path) {
+function walk(node, path, childrenAreNames = false) {
     if (node === null || typeof node !== 'object') {
         return [];
     }
 
     return Object.entries(node).flatMap(([key, value]) => {
         const childPath = `${path}.${key}`;
+        const isKeyword = !childrenAreNames && !Array.isArray(node);
         return [
-            ...(REFERENCE_KEYS.has(key) && typeof value !== 'object' ? checkReference(childPath, value) : []),
-            ...(RESOLUTION_KEYS.has(key) && typeof value !== 'object' ? [`${childPath}: keyword is not allowed`] : []),
-            ...(key === 'discriminator' ? checkMapping(`${childPath}.mapping`, value?.mapping) : []),
-            ...walk(value, childPath),
+            ...(isKeyword && REFERENCE_KEYS.has(key) ? checkReference(childPath, value) : []),
+            ...(isKeyword && RESOLUTION_KEYS.has(key) ? [`${childPath}: keyword is not allowed`] : []),
+            ...(isKeyword && key === 'discriminator' ? checkMapping(`${childPath}.mapping`, value?.mapping) : []),
+            ...walk(value, childPath, isKeyword && NAME_MAPS.has(key)),
         ];
     });
 }

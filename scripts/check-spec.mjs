@@ -8,6 +8,7 @@ import { JSON_SCHEMA, load } from 'js-yaml';
 
 import { checkCommentEnd, neutraliseCommentEnd } from './spec-checks/comment-end.mjs';
 import { checkDialect } from './spec-checks/dialect.mjs';
+import { checkEnumValues } from './spec-checks/enum-values.mjs';
 import { checkEnumVarnames } from './spec-checks/enum-varnames.mjs';
 import { checkEscapeChars } from './spec-checks/escape-chars.mjs';
 import { checkMediaTypes } from './spec-checks/media-types.mjs';
@@ -24,6 +25,7 @@ const DOCUMENT_CHECKS = [
     checkEscapeChars,
     checkReferences,
     checkEnumVarnames,
+    checkEnumValues,
     checkPaths,
     checkMediaTypes,
     checkSecurity,
