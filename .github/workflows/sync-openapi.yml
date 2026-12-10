@@ -98,6 +98,7 @@ jobs:
           set -euo pipefail
           oasdiff() {
             docker run --rm \
+              --network none \
               -v "$RUNNER_TEMP/base:/base:ro" \
               -v "$PWD/$(dirname "$LOCAL_SPEC_PATH"):/rev:ro" \
               -v "$PWD/.github/oasdiff:/cfg:ro" \
