@@ -13325,7 +13325,6 @@ components:
           description: |
             Customs information for international shipments.
 
-            > **Note:** International shipments (where `ship_from.country_code` differs from `ship_to.country_code`) must include either `customs` or `advanced_options`.
             > To prepay duties and taxes (DDP / PDT), set `customs.terms_of_trade_code` to `ddp`.
 
             > Guaranteed prepaid duties and taxes is available on eligible ShipStation Carriers and on eligible carrier accounts you've connected yourself. To see which of your carriers support it, check `supported_duties_and_taxes_payments` on `GET /v2/carriers`.
@@ -13336,10 +13335,7 @@ components:
           readOnly: false
           allOf:
             - $ref: '#/components/schemas/advanced_shipment_options'
-          description: |
-            Advanced shipment options.
-
-            > **Note:** International shipments must include either `customs` or `advanced_options`.
+          description: Advanced shipment options.
 
         insurance_provider:
           default: none
@@ -13615,6 +13611,8 @@ components:
             - type: 'null'
           description: |
             Customs information.  This is usually only needed for international shipments.
+
+            > **Note:** Customs information and customs items are required for international shipments that need customs. `advanced_options` alone does not satisfy this requirement.
 
         advanced_options:
           readOnly: false
@@ -21112,6 +21110,8 @@ components:
           description: |
             Customs information.  This is usually only needed for international shipments.
 
+            > **Note:** Customs information and customs items are required for international shipments that need customs. `advanced_options` alone does not satisfy this requirement.
+
         advanced_options:
           readOnly: false
           allOf:
@@ -21347,9 +21347,10 @@ components:
         shipments:
           type: array
           minItems: 1
+          maxItems: 100
           items:
             $ref: '#/components/schemas/create_shipment_request'
-          description: Array of shipments to create
+          description: Array of shipments to create. You can include up to 100 shipments in a single request.
     create_shipment_request:
       title: create_shipment_request
       type: object
@@ -21496,6 +21497,120 @@ components:
           items:
             $ref: '#/components/schemas/package'
           description: The packages in the shipment
+
+        service_code:
+          oneOf:
+            - $ref: '#/components/schemas/service_code'
+            - type: 'null'
+          description: |
+            The [carrier service] used to ship the package, such as `fedex_ground`, `usps_first_class_mail`, `flat_rate_envelope`, etc.
+          example: 'usps_first_class_mail'
+
+        external_order_id:
+          type: [string, 'null']
+          example: '1232434'
+          description: ID that the Order Source assigned
+
+        hold_until_date:
+          type: [string, 'null']
+          format: date-time
+          description: Ignored when you create a shipment. To hold a shipment, use [Hold a shipment](#operation/hold_shipment).
+          example: '2025-01-15T00:00:00.000Z'
+
+        ship_by_date:
+          type: [string, 'null']
+          format: date-time
+          description: Date by which the shipment should be shipped
+          example: '2025-01-15T00:00:00.000Z'
+
+        tax_identifiers:
+          type: [array, 'null']
+          items:
+            $ref: '#/components/schemas/tax_identifier'
+
+        shipment_number:
+          type: [string, 'null']
+          maxLength: 50
+          readOnly: false
+          example: '10001'
+          description: |
+            A non-unique user-defined number used to identify a shipment.  If undefined, this will match the external_shipment_id of the shipment.
+
+            > **Warning:** The `shipment_number` is limited to 50 characters. Any additional characters will be truncated.
+
+        ship_date:
+          oneOf:
+            - $ref: '#/components/schemas/date'
+            - type: 'null'
+          description: |
+            The date that the shipment was (or will be) shipped.  ShipStation will take the day of week into consideration. For example, if the carrier does not operate on Sundays, then a package that would have shipped on Sunday will ship on Monday instead.
+
+        return_to:
+          readOnly: false
+          allOf:
+            - $ref: '#/components/schemas/shipping_address'
+          description: |
+            The return address for this shipment.  Defaults to the `ship_from` address.  Can be sent with a warehouse_id, in which case the return address can be overridden.  This allows you to have a different address printed on the label while maintaining the origin address.
+
+        is_return:
+          type: [boolean, 'null']
+          default: false
+          description: |
+            An optional indicator if the shipment is intended to be a return. Defaults to false if not provided.
+          example: true
+
+        confirmation:
+          default: none
+          allOf:
+            - $ref: '#/components/schemas/delivery_confirmation'
+          description: The type of delivery confirmation for this shipment. Defaults to 'none' if not specified.
+
+        customs:
+          oneOf:
+            - $ref: '#/components/schemas/international_shipment_options'
+            - type: 'null'
+          description: |
+            Customs information for international shipments. Optional when creating a shipment with `POST /v2/shipments`. Required before label purchase when the shipment requires customs.
+
+            > To prepay duties and taxes (DDP / PDT), set `customs.terms_of_trade_code` to `ddp`.
+
+            > Guaranteed prepaid duties and taxes is available on eligible ShipStation Carriers and on eligible carrier accounts you've connected yourself. To see which of your carriers support it, check `supported_duties_and_taxes_payments` on `GET /v2/carriers`.
+
+            > Use `advanced_options.duties_and_taxes_payment` to choose between `guaranteed` and `carrier_billed` duties and taxes. See [Duties and taxes payment](/apis/@shipstation-v2/docs/shipping/duties-and-taxes-payment.md).
+
+        advanced_options:
+          readOnly: false
+          allOf:
+            - $ref: '#/components/schemas/advanced_shipment_options'
+          description: Advanced shipment options. Optional when creating a shipment with `POST /v2/shipments`.
+
+        insurance_provider:
+          default: none
+          allOf:
+            - $ref: '#/components/schemas/insurance_provider'
+          description: |
+            The insurance provider to use for any insured packages in the shipment.
+
+        tags:
+          type: array
+          readOnly: false
+          default: []
+          minItems: 0
+          items:
+            $ref: '#/components/schemas/tag'
+          description: |
+            Arbitrary tags associated with this shipment.  Tags can be used to categorize shipments, and shipments can be queried by their tags. Note: Tags require object structure with name property, not simple strings.
+
+        order_source_code:
+          allOf:
+            - $ref: '#/components/schemas/order_source_name'
+          description: The order source code for the shipment. When you supply `items`, it is applied to the items, and a conflicting item-level value can fail validation. Without `items`, it has no effect.
+          example: shopify
+
+        comparison_rate_type:
+          type: [string, 'null']
+          description: The ratecard to use for rate comparison. Only supported for UPS and USPS. The create response echoes this value, but creating a shipment does not calculate a comparison rate.
+          example: 'retail'
     assign_user_request_body:
       title: assign_user_request_body
       type: object
