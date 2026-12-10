@@ -46,8 +46,7 @@ mkdir -p "$GENERATED_DIR"
 cp "$REPO_ROOT/.openapi-generator-ignore" "$GENERATED_DIR/.openapi-generator-ignore"
 
 echo "==> Generating with ${GENERATOR_IMAGE}"
-# Only src/generated is writable; config and templates are mounted read-only. No network: the generator must not
-# fetch anything the gate has not checked.
+
 docker run --rm \
     --network none \
     "${USER_ARGS[@]+"${USER_ARGS[@]}"}" \
