@@ -203,7 +203,18 @@ test('a Swagger 2.0 document is rejected, whatever its security definitions and 
 });
 
 test('an OpenAPI 3 document that also carries Swagger 2.0 root keys is rejected', () => {
-    for (const key of ['swagger', 'securityDefinitions', 'consumes', 'produces', 'definitions']) {
+    for (const key of [
+        'swagger',
+        'host',
+        'basePath',
+        'schemes',
+        'consumes',
+        'produces',
+        'definitions',
+        'parameters',
+        'responses',
+        'securityDefinitions',
+    ]) {
         rejected(baseSpec({ [key]: key === 'swagger' ? '2.0' : {} }), key);
     }
 });
@@ -266,7 +277,31 @@ test('a backslash or control character is rejected in keys and in strings outsid
     }
 });
 
-test('backslashes and line breaks are allowed in description, summary, pattern and example', () => {
+test('U+2028 and U+2029 written as YAML escapes are rejected after parsing', () => {
+    const yaml = (value) => `openapi: 3.1.0\ninfo:\n  title: t\n  version: '1'\npaths: {}\nx-note: "${value}"\n`;
+    assert.equal(check(yaml('plain')).errors, undefined);
+    rejected(yaml('a\\u2028b'), 'backslash or control character');
+    rejected(yaml('a\\u2029b'), 'backslash or control character');
+});
+
+test('a schema property named like a free-text field is still checked', () => {
+    for (const name of ['description', 'summary', 'pattern', 'example', 'examples']) {
+        const spec = clone(baseSpec());
+        spec.components.schemas.thing.properties[name] = {
+            type: 'string',
+            enum: ['a'],
+            'x-enum-varnames': ['A'],
+            default: 'a\\',
+        };
+        rejected(spec, 'backslash or control character');
+    }
+
+    const header = clone(baseSpec());
+    header.paths['/v2/things/{thing_id}'].get.responses[200].headers = { example: { schema: { default: 'a\\' } } };
+    rejected(header, 'backslash or control character');
+});
+
+test('backslashes and line breaks are allowed in description, summary, pattern and examples', () => {
     const spec = clone(baseSpec());
     const operation = spec.paths['/v2/things/{thing_id}'].get;
     operation.summary = 'C:\\path\nnext line';
@@ -275,12 +310,18 @@ test('backslashes and line breaks are allowed in description, summary, pattern a
         type: 'string',
         pattern: '^\\d+$',
         example: 'line\nbreak',
+        examples: ['a\nb', { 'key\\': 'C:\\x' }],
         description: 'x\\y',
     };
+    spec.components.schemas.thing.example = { message: 'line\nbreak', path: 'C:\\dir', quoted: '{"a":"\\""}' };
+    spec.paths['/v2/things/{thing_id}'].get.responses[200].content['application/json'].examples = {
+        multiline: { summary: 'two lines', value: { note: 'Original note\nCustomer called' } },
+    };
+    spec.components.examples = { windows: { value: 'C:\\Users\\x' } };
     assert.equal(check(spec).errors, undefined);
 });
 
-test('references outside the document are rejected wherever they appear', () => {
+test('references that do not name a components entry are rejected wherever they appear', () => {
     for (const target of [
         'https://x.test/scheme.json',
         'http://x.test/a.yaml#/b',
@@ -289,31 +330,86 @@ test('references outside the document are rejected wherever they appear', () => 
         '/etc/passwd',
         'file:///spec/openapi.json',
         '//x.test/a.json',
+        '#/x-hidden/thing',
+        '#/paths/~1v2~1things~1{thing_id}',
+        '#/components/securitySchemes/api_keys',
+        '#/components/pathItems/p',
+        '#/components/schemas/thing/properties/id',
+        '#',
+        '',
     ]) {
-        const scheme = clone(baseSpec());
-        scheme.components.securitySchemes.api_keys = { $ref: target };
-        rejected(scheme, 'external reference');
-
         const schema = clone(baseSpec());
         schema.components.schemas.thing.properties.id = { $ref: target };
-        rejected(schema, 'external reference');
+        rejected(schema, 'reference');
 
         const dynamic = clone(baseSpec());
         dynamic.components.schemas.thing.properties.id = { $dynamicRef: target };
-        rejected(dynamic, 'external reference');
+        rejected(dynamic, 'reference');
+
+        const mapping = clone(baseSpec());
+        mapping.components.schemas.either = {
+            oneOf: [{ $ref: '#/components/schemas/thing' }],
+            discriminator: { propertyName: 'kind', mapping: { a: target } },
+        };
+        rejected(mapping, 'reference');
+    }
+
+    for (const value of [1, true]) {
+        const spec = clone(baseSpec());
+        spec.components.schemas.thing.properties.id = { $ref: value };
+        rejected(spec, 'reference');
     }
 });
 
-test('local references and a property named "$ref" are accepted', () => {
+test('path items and security schemes written as references are rejected', () => {
+    const scope = 'w"]); globalThis.x(); (["';
+    const spec = clone(baseSpec());
+    spec.paths['/v2/hidden'] = { $ref: '#/components/schemas/hiddenPath' };
+    spec.components.schemas.hiddenPath = {
+        get: { operationId: 'opB', security: [{ o: [scope] }], responses: { 200: { description: 'ok' } } },
+    };
+    spec.components.securitySchemes.o = { $ref: '#/components/schemas/hiddenScheme' };
+    spec.components.schemas.hiddenScheme = {
+        type: 'oauth2',
+        flows: { clientCredentials: { tokenUrl: 'https://t', scopes: { [scope]: 'w' } } },
+    };
+    rejected(spec, 'path item must not be a reference');
+    rejected(spec, 'security scheme must not be a reference');
+});
+
+test('keywords that change reference resolution are rejected', () => {
+    for (const key of ['$id', '$schema', '$anchor', '$dynamicAnchor']) {
+        const spec = clone(baseSpec());
+        spec.components.schemas.thing[key] = 'https://x.test/thing';
+        rejected(spec, key);
+    }
+    rejected(baseSpec({ jsonSchemaDialect: 'https://x.test/dialect' }), 'jsonSchemaDialect');
+});
+
+test('components references, bare mapping names and a property named "$ref" are accepted', () => {
     const spec = clone(baseSpec());
     spec.components.schemas.other = { $ref: '#/components/schemas/thing' };
     spec.components.schemas.thing.properties.$ref = { type: 'string' };
-    spec.components.schemas.thing.properties.self = { $dynamicRef: '#' };
+    spec.components.schemas.thing.properties.$id = { type: 'string' };
+    spec.components.schemas.either = {
+        oneOf: [{ $ref: '#/components/schemas/thing' }, { $ref: '#/components/schemas/other' }],
+        discriminator: { propertyName: 'kind', mapping: { a: '#/components/schemas/thing', b: 'other' } },
+    };
+    spec.components.parameters = { limit: { name: 'limit', in: 'query', schema: { type: 'integer' } } };
+    spec.paths['/v2/things/{thing_id}'].get.parameters.push({ $ref: '#/components/parameters/limit' });
     assert.equal(check(spec).errors, undefined);
 });
 
 test('x-enum-varnames entries that are not plain identifiers are rejected', () => {
-    for (const varnames of [['A: 0, [globalThis.x()]', 'B'], ['A', 'b-c'], ['1A'], ['A', ''], [1], 'A']) {
+    for (const varnames of [
+        ['A: 0, [globalThis.x()]', 'B'],
+        ['A', 'b-c'],
+        ['1A'],
+        ['A', ''],
+        [1],
+        'A',
+        ['__proto__'],
+    ]) {
         const spec = clone(baseSpec());
         spec.components.schemas.thing.properties.status = {
             type: 'string',
@@ -373,6 +469,14 @@ test('the generator is fed the validated JSON, not the original YAML', () => {
     assert.match(config, /^inputSpec: \/spec\/openapi\.json$/m);
     assert.match(script, /scripts\/check-spec\.mjs" "\$SPEC_FILE" "\$INPUT_DIR\/openapi\.json"/);
     assert.match(script, /-v "\$INPUT_DIR:\/spec:ro"/);
-    assert.match(script, /docker run --rm \\\n\s+--network none \\/);
     assert.ok(!/\$SPEC_DIR|\$SPEC_MOUNT/.test(script), 'the original spec directory must not be mounted');
+});
+
+test('the generator and oasdiff containers run without network access', () => {
+    const dockerRun = (text, image) => text.match(new RegExp(`docker run[\\s\\S]*?${image}`))?.[0] ?? '';
+    const script = readFileSync(join(ROOT, 'scripts/generate.sh'), 'utf8');
+    const workflow = readFileSync(join(ROOT, '.github/workflows/sync-openapi.yml'), 'utf8');
+
+    assert.match(dockerRun(script, '"\\$GENERATOR_IMAGE"'), /--network none/);
+    assert.match(dockerRun(workflow, 'tufin/oasdiff'), /--network none/);
 });

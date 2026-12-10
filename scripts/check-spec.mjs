@@ -10,10 +10,10 @@ import { checkCommentEnd, neutraliseCommentEnd } from './spec-checks/comment-end
 import { checkDialect } from './spec-checks/dialect.mjs';
 import { checkEnumVarnames } from './spec-checks/enum-varnames.mjs';
 import { checkEscapeChars } from './spec-checks/escape-chars.mjs';
-import { checkExternalRefs } from './spec-checks/external-refs.mjs';
 import { checkMediaTypes } from './spec-checks/media-types.mjs';
 import { checkPaths } from './spec-checks/paths.mjs';
 import { checkRawText } from './spec-checks/raw-text.mjs';
+import { checkReferences } from './spec-checks/references.mjs';
 import { checkSecurity } from './spec-checks/security.mjs';
 
 /**
@@ -22,7 +22,7 @@ import { checkSecurity } from './spec-checks/security.mjs';
 const DOCUMENT_CHECKS = [
     checkCommentEnd,
     checkEscapeChars,
-    checkExternalRefs,
+    checkReferences,
     checkEnumVarnames,
     checkPaths,
     checkMediaTypes,
