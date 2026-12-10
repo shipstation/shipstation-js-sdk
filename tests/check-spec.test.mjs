@@ -180,6 +180,158 @@ test('U+0085, U+2028, U+2029 and a BOM are rejected anywhere in the file, includ
     assert.equal(check(yaml('# plain comment')).errors, undefined);
 });
 
+const swaggerSpec = (overrides = {}) => ({
+    swagger: '2.0',
+    info: { title: 't', version: '1' },
+    securityDefinitions: { api_keys: { type: 'apiKey', name: 'api-key', in: 'header' } },
+    security: [{ api_keys: [] }],
+    paths: { '/v2/things': { get: { responses: { 200: { description: 'ok' } } } } },
+    ...overrides,
+});
+
+test('a Swagger 2.0 document is rejected, whatever its security definitions and consumes hold', () => {
+    rejected(swaggerSpec(), 'swagger');
+
+    rejected(
+        swaggerSpec({
+            securityDefinitions: { api_keys: { type: 'apiKey', name: ']; globalThis.x(1); //\\', in: 'header' } },
+        }),
+        'securityDefinitions'
+    );
+
+    rejected(swaggerSpec({ consumes: ["application/json'; globalThis.x(1); '"] }), 'consumes');
+});
+
+test('an OpenAPI 3 document that also carries Swagger 2.0 root keys is rejected', () => {
+    for (const key of ['swagger', 'securityDefinitions', 'consumes', 'produces', 'definitions']) {
+        rejected(baseSpec({ [key]: key === 'swagger' ? '2.0' : {} }), key);
+    }
+});
+
+test('only OpenAPI 3.0.x and 3.1.x versions are accepted', () => {
+    for (const version of [undefined, '2.0', '3', '3.1', '3.2.0', '4.0.0', 3.1, ' 3.1.0']) {
+        rejected(baseSpec({ openapi: version }), 'openapi');
+    }
+
+    for (const version of ['3.0.0', '3.0.3', '3.1.0', '3.1.1']) {
+        assert.equal(check(baseSpec({ openapi: version })).errors, undefined, version);
+    }
+});
+
+test('the CLI writes nothing for a Swagger 2.0 document', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'check-spec-'));
+    const spec = join(dir, 'swagger.yaml');
+    writeFileSync(spec, JSON.stringify(swaggerSpec()));
+
+    const result = spawnSync(process.execPath, [SCRIPT, spec, join(dir, 'out.json')], { encoding: 'utf8' });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /swagger/);
+    assert.throws(() => readFileSync(join(dir, 'out.json')), { code: 'ENOENT' });
+});
+
+test('a backslash or control character is rejected in keys and in strings outside free-text fields', () => {
+    const discriminator = clone(baseSpec());
+    discriminator.components.schemas.either = {
+        oneOf: [{ $ref: '#/components/schemas/thing' }],
+        discriminator: {
+            propertyName: 'kind\\',
+            mapping: { ': globalThis.x(1) }); //': '#/components/schemas/thing' },
+        },
+    };
+    rejected(discriminator, 'backslash or control character');
+
+    const mappingKey = clone(baseSpec());
+    mappingKey.components.schemas.either = {
+        oneOf: [{ $ref: '#/components/schemas/thing' }],
+        discriminator: { propertyName: 'kind', mapping: { 'a\\': '#/components/schemas/thing' } },
+    };
+    rejected(mappingKey, 'key');
+
+    const parameter = clone(baseSpec());
+    parameter.paths['/v2/things/{thing_id}'].get.parameters.push({ name: 'q\\', in: 'query', schema: {} });
+    rejected(parameter, 'backslash or control character');
+
+    const extension = clone(baseSpec());
+    extension.paths['/v2/things/{thing_id}'].get['x-content-type-default-response'] = 'a/b\\';
+    rejected(extension, 'backslash or control character');
+
+    const webhook = clone(baseSpec());
+    webhook.webhooks = { created: { post: { parameters: [{ name: 'h\\', in: 'header', schema: {} }] } } };
+    rejected(webhook, 'backslash or control character');
+
+    for (const char of ['\n', '\r', '\t', '\u0000']) {
+        const property = clone(baseSpec());
+        property.components.schemas.thing.properties[`id${char}x`] = { type: 'string' };
+        rejected(property, 'key');
+    }
+});
+
+test('backslashes and line breaks are allowed in description, summary, pattern and example', () => {
+    const spec = clone(baseSpec());
+    const operation = spec.paths['/v2/things/{thing_id}'].get;
+    operation.summary = 'C:\\path\nnext line';
+    operation.description = 'a \\ b\nc';
+    spec.components.schemas.thing.properties.id = {
+        type: 'string',
+        pattern: '^\\d+$',
+        example: 'line\nbreak',
+        description: 'x\\y',
+    };
+    assert.equal(check(spec).errors, undefined);
+});
+
+test('references outside the document are rejected wherever they appear', () => {
+    for (const target of [
+        'https://x.test/scheme.json',
+        'http://x.test/a.yaml#/b',
+        './other.yaml',
+        'other.yaml#/components/schemas/a',
+        '/etc/passwd',
+        'file:///spec/openapi.json',
+        '//x.test/a.json',
+    ]) {
+        const scheme = clone(baseSpec());
+        scheme.components.securitySchemes.api_keys = { $ref: target };
+        rejected(scheme, 'external reference');
+
+        const schema = clone(baseSpec());
+        schema.components.schemas.thing.properties.id = { $ref: target };
+        rejected(schema, 'external reference');
+
+        const dynamic = clone(baseSpec());
+        dynamic.components.schemas.thing.properties.id = { $dynamicRef: target };
+        rejected(dynamic, 'external reference');
+    }
+});
+
+test('local references and a property named "$ref" are accepted', () => {
+    const spec = clone(baseSpec());
+    spec.components.schemas.other = { $ref: '#/components/schemas/thing' };
+    spec.components.schemas.thing.properties.$ref = { type: 'string' };
+    spec.components.schemas.thing.properties.self = { $dynamicRef: '#' };
+    assert.equal(check(spec).errors, undefined);
+});
+
+test('x-enum-varnames entries that are not plain identifiers are rejected', () => {
+    for (const varnames of [['A: 0, [globalThis.x()]', 'B'], ['A', 'b-c'], ['1A'], ['A', ''], [1], 'A']) {
+        const spec = clone(baseSpec());
+        spec.components.schemas.thing.properties.status = {
+            type: 'string',
+            enum: ['a', 'b'],
+            'x-enum-varnames': varnames,
+        };
+        rejected(spec, 'x-enum-varnames');
+    }
+
+    const accepted = clone(baseSpec());
+    accepted.components.schemas.thing.properties.status = {
+        type: 'string',
+        enum: ['a', 'b', 'c'],
+        'x-enum-varnames': ['Active', 'IN_TRANSIT', '$legacy_1'],
+    };
+    assert.equal(check(accepted).errors, undefined);
+});
+
 test('invalid UTF-8 is rejected', () => {
     const { errors } = checkSpec(Buffer.from([0x6f, 0x70, 0xff, 0xfe]));
     assert.match(errors[0], /UTF-8/);
@@ -221,5 +373,6 @@ test('the generator is fed the validated JSON, not the original YAML', () => {
     assert.match(config, /^inputSpec: \/spec\/openapi\.json$/m);
     assert.match(script, /scripts\/check-spec\.mjs" "\$SPEC_FILE" "\$INPUT_DIR\/openapi\.json"/);
     assert.match(script, /-v "\$INPUT_DIR:\/spec:ro"/);
+    assert.match(script, /docker run --rm \\\n\s+--network none \\/);
     assert.ok(!/\$SPEC_DIR|\$SPEC_MOUNT/.test(script), 'the original spec directory must not be mounted');
 });

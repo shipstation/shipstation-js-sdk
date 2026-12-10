@@ -7,6 +7,10 @@ import { pathToFileURL } from 'node:url';
 import { JSON_SCHEMA, load } from 'js-yaml';
 
 import { checkCommentEnd, neutraliseCommentEnd } from './spec-checks/comment-end.mjs';
+import { checkDialect } from './spec-checks/dialect.mjs';
+import { checkEnumVarnames } from './spec-checks/enum-varnames.mjs';
+import { checkEscapeChars } from './spec-checks/escape-chars.mjs';
+import { checkExternalRefs } from './spec-checks/external-refs.mjs';
 import { checkMediaTypes } from './spec-checks/media-types.mjs';
 import { checkPaths } from './spec-checks/paths.mjs';
 import { checkRawText } from './spec-checks/raw-text.mjs';
@@ -15,7 +19,15 @@ import { checkSecurity } from './spec-checks/security.mjs';
 /**
  * Checks on the parsed document: each one takes the spec and returns a list of error messages.
  */
-const DOCUMENT_CHECKS = [checkCommentEnd, checkPaths, checkMediaTypes, checkSecurity];
+const DOCUMENT_CHECKS = [
+    checkCommentEnd,
+    checkEscapeChars,
+    checkExternalRefs,
+    checkEnumVarnames,
+    checkPaths,
+    checkMediaTypes,
+    checkSecurity,
+];
 
 /**
  * @param {Uint8Array} buffer contents of the spec file
@@ -33,6 +45,14 @@ export function checkSpec(buffer) {
     const spec = load(raw.text, { schema: JSON_SCHEMA });
     if (spec === null || typeof spec !== 'object' || Array.isArray(spec)) {
         return { errors: ['spec root must be a mapping'] };
+    }
+
+    /**
+     * The document checks only read OpenAPI 3 locations: any other dialect would pass them unchecked
+     */
+    const dialectErrors = checkDialect(spec);
+    if (dialectErrors.length > 0) {
+        return { errors: dialectErrors };
     }
 
     let json;

@@ -96,8 +96,10 @@ jobs:
         id: oasdiff
         run: |
           set -euo pipefail
+          # No network: the new spec has not passed check-spec.mjs yet, so oasdiff must not fetch its external refs
           oasdiff() {
             docker run --rm \
+              --network none \
               -v "$RUNNER_TEMP/base:/base:ro" \
               -v "$PWD/$(dirname "$LOCAL_SPEC_PATH"):/rev:ro" \
               -v "$PWD/.github/oasdiff:/cfg:ro" \
