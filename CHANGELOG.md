@@ -1,3 +1,9 @@
+## [1.9.0](https://github.com/shipstation/shipstation-js-sdk/compare/v1.8.1...v1.9.0) (2026-12-10)
+
+### Features
+
+* sync ShipStation API v2 spec ([#41](https://github.com/shipstation/shipstation-js-sdk/issues/41)) ([2631b32](https://github.com/shipstation/shipstation-js-sdk/commit/2631b325e48a2fd56974c5f0fd7b986bb10781c7))
+
 ## [1.8.1](https://github.com/shipstation/shipstation-js-sdk/compare/v1.8.0...v1.8.1) (2026-11-30)
 
 ### Bug Fixes
