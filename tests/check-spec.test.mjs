@@ -429,6 +429,26 @@ test('enum and const string values are rejected in schemas whose type is not str
     }
 });
 
+test('enum and const string values are rejected in schemas whose format is not a string format', () => {
+    const payload = '(Reflect.set(globalThis, "x", 1), 1)';
+    const property = (schema) => {
+        const spec = clone(baseSpec());
+        spec.components.schemas.thing.properties.value = schema;
+        return spec;
+    };
+
+    for (const format of ['double', 'float', 'integer', 'long', 'short', 'int', 'boolean', 'Unknown']) {
+        rejected(property({ type: 'string', format, enum: [payload], 'x-enum-varnames': ['One'] }), 'format');
+        rejected(property({ format, enum: [payload] }), 'format');
+        rejected(property({ type: ['string', 'null'], format, enum: [payload, null] }), 'format');
+        rejected(property({ type: 'string', format, const: payload }), 'format');
+
+        const parameter = clone(baseSpec());
+        parameter.paths['/v2/things/{thing_id}'].get.parameters[0].schema = { type: 'string', format, enum: [payload] };
+        rejected(parameter, 'format');
+    }
+});
+
 test('enum and const values that match their schema type are accepted', () => {
     const spec = clone(baseSpec());
     spec.components.schemas.thing.properties = {
@@ -437,10 +457,137 @@ test('enum and const values that match their schema type are accepted', () => {
         level: { type: 'integer', enum: [1, 2] },
         flag: { type: 'boolean', const: true },
         untyped: { enum: ['a', 'b', null] },
+        day: { type: 'string', format: 'date', enum: ['2024-01-01'] },
+        id: { type: 'string', format: 'uuid', enum: ['5f1b0c0e-0000-4000-8000-000000000000'] },
+        mail: { type: 'string', format: 'email', enum: ['a@x.test'] },
+        link: { type: ['string', 'null'], format: 'uri', enum: ['https://x.test', null] },
+        moment: { type: ['string', 'null'], format: 'date-time', const: '2024-01-01T00:00:00Z' },
+        size: { type: 'number', format: 'double', enum: [1.5, 2] },
         mixedNumbers: { enum: [1, 2.5, null] },
         enum: { type: 'object', properties: { const: { type: 'string' } } },
     };
     assert.equal(check(spec).errors, undefined);
+});
+
+test('schema types outside the JSON Schema types are rejected', () => {
+    const property = (schema) => {
+        const spec = clone(baseSpec());
+        spec.components.schemas.thing.properties.value = schema;
+        return spec;
+    };
+
+    for (const type of ['lower case words', 'Thing | any', 'String', '', 1, null, [], ['string', 'thing'], { a: 1 }]) {
+        rejected(property({ type }), 'is not a schema type');
+    }
+    rejected(property({ type: 'array', items: { type: 'zz' } }), 'is not a schema type');
+
+    const parameter = clone(baseSpec());
+    parameter.paths['/v2/things/{thing_id}'].get.parameters[0].schema = { type: 'thing_id' };
+    rejected(parameter, 'is not a schema type');
+});
+
+test('"type" keys that are not schema types are accepted', () => {
+    const spec = clone(baseSpec());
+    spec.components.schemas.thing.properties = {
+        type: { type: ['string', 'null'] },
+        kind: { type: 'object', example: { type: 'live_rate' }, default: { type: 'free' } },
+        list: { type: 'array', items: { type: 'object' } },
+        meta: { type: 'object', 'x-meta': { type: 'anything' } },
+    };
+    spec.components.schemas.thing.examples = [{ type: 'flat_rate' }];
+    assert.equal(check(spec).errors, undefined);
+});
+
+test('response codes that are not status codes are rejected', () => {
+    const withResponse = (code) => {
+        const spec = clone(baseSpec());
+        spec.paths['/v2/things/{thing_id}'].get.responses[code] = { description: 'none' };
+        return spec;
+    };
+
+    for (const code of ['204: void PWNED(); case 205', '2XX', '20', '600', 'default ', ' 200']) {
+        rejected(withResponse(code), 'response code');
+    }
+
+    const webhook = clone(baseSpec());
+    webhook.webhooks = { event: { post: { responses: { '200; x()': { description: 'ok' } } } } };
+    rejected(webhook, 'response code');
+
+    const callback = clone(baseSpec());
+    callback.paths['/v2/things/{thing_id}'].get.callbacks = {
+        onEvent: { '{$request.body#/url}': { post: { responses: { 'x()': { description: 'ok' } } } } },
+    };
+    rejected(callback, 'response code');
+});
+
+test('status codes, "default" and named components responses are accepted', () => {
+    const spec = clone(baseSpec());
+    const { responses } = spec.paths['/v2/things/{thing_id}'].get;
+    responses[204] = { description: 'none' };
+    responses[404] = { $ref: '#/components/responses/not-found' };
+    responses.default = { description: 'error' };
+    spec.components.responses = { 'not-found': { description: 'missing' } };
+    spec.components.schemas.thing.properties.responses = { type: 'object', properties: { x: { type: 'string' } } };
+    assert.equal(check(spec).errors, undefined);
+});
+
+test('security schemes keep their own "type", even when named "type"', () => {
+    const spec = clone(baseSpec());
+    spec.components.securitySchemes = {
+        type: { type: 'apiKey', name: 'api-key', in: 'header' },
+        basic: { type: 'http', scheme: 'basic' },
+        oauth: {
+            type: 'oauth2',
+            flows: { clientCredentials: { tokenUrl: 'https://x.test/token', scopes: { read: 'Read' } } },
+        },
+    };
+    spec.security = [{ type: [] }];
+    spec.paths['/v2/things/{thing_id}'].get.security = [{ type: [] }, { oauth: ['read'] }];
+    assert.equal(check(spec).errors, undefined);
+});
+
+test('enum-like keys inside defaults and vendor extensions are not schemas', () => {
+    const spec = clone(baseSpec());
+    spec.components.schemas.thing.properties.meta = {
+        type: 'object',
+        default: { type: 'integer', enum: ['a'] },
+        'x-meta': { type: 'integer', enum: ['a'], const: 'b' },
+    };
+    assert.equal(check(spec).errors, undefined);
+});
+
+test('properties named like data keywords are still schemas', () => {
+    for (const name of ['default', 'example', 'enum', 'const', 'security', 'x-meta']) {
+        const property = (schema) => {
+            const spec = clone(baseSpec());
+            spec.components.schemas.thing.properties[name] = schema;
+            return spec;
+        };
+        rejected(property({ type: 'integer', enum: [1, 'x'] }), 'schema type');
+        rejected(property({ type: 'thing' }), 'is not a schema type');
+    }
+});
+
+test('responses of reusable path items and of callbacks are checked whatever the callback expression', () => {
+    const pathItem = clone(baseSpec());
+    pathItem.components.pathItems = { item: { get: { responses: { 'x()': { description: 'ok' } } } } };
+    rejected(pathItem, 'response code');
+
+    for (const expression of ['default', 'example', 'enum', 'security', 'x-hook']) {
+        const callback = clone(baseSpec());
+        callback.paths['/v2/things/{thing_id}'].get.callbacks = {
+            onEvent: {
+                [expression]: {
+                    post: {
+                        requestBody: { content: { 'application/json': { schema: { type: 'thing' } } } },
+                        responses: { 'x()': { description: 'ok' } },
+                    },
+                },
+            },
+        };
+        rejected(callback, 'response code');
+        rejected(callback, 'is not a schema type');
+    }
 });
 
 test('components references, bare mapping names and a property named "$ref" are accepted', () => {
@@ -517,6 +664,24 @@ test('the CLI writes the validated JSON on success and nothing on rejection', (t
     assert.equal(fail.status, 1);
     assert.match(fail.stderr, /\*\//);
     assert.throws(() => readFileSync(join(dir, 'bad.json')), { code: 'ENOENT' });
+});
+
+test('the CLI prints spec keys with their line breaks escaped', (t) => {
+    const dir = tempDir(t);
+    const spec = join(dir, 'spec.json');
+    const injected = clone(baseSpec());
+    injected.paths['/v2/things/{thing_id}'].get.responses['200\n::warning title=x::injected\r::error::y'] = {
+        description: 'none',
+    };
+    writeFileSync(spec, JSON.stringify(injected));
+
+    const result = spawnSync(process.execPath, [SCRIPT, spec, join(dir, 'out.json')], { encoding: 'utf8' });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /200\\u000a::warning/);
+    assert.ok(
+        result.stderr.split(/\r\n|\n|\r/).every((line) => !line.startsWith('::')),
+        result.stderr
+    );
 });
 
 test('the generator is fed the validated JSON, not the original YAML', () => {

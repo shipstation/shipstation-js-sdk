@@ -1,11 +1,32 @@
-import { NAME_MAPS } from './name-maps.mjs';
+import { childNameMap, isData, walkSpec } from './spec-walk.mjs';
 
 /**
  * The generator renders enum and const values of a non-string schema unquoted and unescaped, so a string there
- * is emitted as code. A string value is only allowed where the schema declares a string-only type, or declares
- * no type and holds nothing but strings (the generator then treats it as a string enum).
+ * is emitted as code. It tells a non-string schema by its `type` and also by its `format` (`double`, `int`,
+ * `boolean`...). A string value is only allowed where the schema has no format or a string format, and declares
+ * a string-only type, or no type and holds nothing but strings (the generator then treats it as a string enum).
  */
 const NON_STRING_TYPES = ['number', 'integer', 'boolean'];
+
+/**
+ * An allow-list: the generator maps any other format to whatever type it chooses.
+ */
+const STRING_FORMATS = new Set([
+    'date',
+    'date-time',
+    'time',
+    'duration',
+    'email',
+    'uri',
+    'url',
+    'uuid',
+    'hostname',
+    'ipv4',
+    'ipv6',
+    'password',
+    'byte',
+    'binary',
+]);
 
 const isPrimitive = (value) =>
     value === null || typeof value === 'string' || typeof value === 'boolean' || Number.isFinite(value);
@@ -16,6 +37,9 @@ const isPrimitive = (value) =>
  * @returns {boolean}
  */
 function allowsStrings(schema, values) {
+    if (Object.hasOwn(schema, 'format') && !STRING_FORMATS.has(schema.format)) {
+        return false;
+    }
     if (schema.type === undefined) {
         return values.every((value) => value === null || typeof value === 'string');
     }
@@ -45,38 +69,29 @@ function checkSchema(path, schema) {
             ];
         }
         return typeof value === 'string' && !stringsAllowed
-            ? [`${valuePath}: string value ${JSON.stringify(value.slice(0, 80))} does not match the schema type`]
+            ? [
+                  `${valuePath}: string value ${JSON.stringify(value.slice(0, 80))} does not match the schema type or format`,
+              ]
             : [];
     });
 }
 
 /**
  * CHECK: enum and const values match the type of their schema.
- * @param {unknown} node any value of the parsed spec
- * @param {string} path where `node` sits in the spec, used in the messages
- * @param {string} [key] key `node` is stored under
- * @param {boolean} [isName] whether `key` is a name inside a name map rather than a keyword
+ * @param {object} spec the parsed spec
  * @returns {string[]}
  */
-export function checkEnumValues(node, path = '$', key = undefined, isName = false) {
-    if (node === null || typeof node !== 'object') {
-        return [];
-    }
-
-    const isKeyword = !isName && key !== undefined;
-    if (isKeyword && (key === 'example' || key === 'examples')) {
-        return [];
-    }
-
-    const childrenAreNames = isKeyword && NAME_MAPS.has(key);
-    const isSchemaLike = !childrenAreNames && !Array.isArray(node);
-    const own =
-        isSchemaLike && (Array.isArray(node.enum) || Object.hasOwn(node, 'const')) ? checkSchema(path, node) : [];
-
-    return [
-        ...own,
-        ...Object.entries(node).flatMap(([childKey, value]) =>
-            checkEnumValues(value, `${path}.${childKey}`, childKey, childrenAreNames)
-        ),
-    ];
+export function checkEnumValues(spec) {
+    return walkSpec(
+        spec,
+        (node, context) =>
+            node !== null &&
+            typeof node === 'object' &&
+            !Array.isArray(node) &&
+            childNameMap(context) === undefined &&
+            (Array.isArray(node.enum) || Object.hasOwn(node, 'const'))
+                ? checkSchema(context.path, node)
+                : [],
+        isData
+    );
 }

@@ -15,6 +15,8 @@ import { checkMediaTypes } from './spec-checks/media-types.mjs';
 import { checkPaths } from './spec-checks/paths.mjs';
 import { checkRawText } from './spec-checks/raw-text.mjs';
 import { checkReferences } from './spec-checks/references.mjs';
+import { checkResponseCodes } from './spec-checks/response-codes.mjs';
+import { checkSchemaTypes } from './spec-checks/schema-types.mjs';
 import { checkSecurity } from './spec-checks/security.mjs';
 
 /**
@@ -26,6 +28,8 @@ const DOCUMENT_CHECKS = [
     checkReferences,
     checkEnumVarnames,
     checkEnumValues,
+    checkSchemaTypes,
+    checkResponseCodes,
     checkPaths,
     checkMediaTypes,
     checkSecurity,
@@ -68,6 +72,15 @@ export function checkSpec(buffer) {
     return errors.length > 0 ? { errors } : { json: neutraliseCommentEnd(json) };
 }
 
+/**
+ * Messages quote spec keys, which may hold line breaks: escaped, a key cannot start a line of its own in the CI log,
+ * where a line such as `::warning::` is read as a workflow command.
+ * @param {string} message
+ * @returns {string}
+ */
+const printable = (message) =>
+    message.replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, (char) => `\\u${char.codePointAt(0).toString(16).padStart(4, '0')}`);
+
 function main() {
     const [specFile, outputFile] = process.argv.slice(2);
 
@@ -82,7 +95,7 @@ function main() {
         console.error(`error: ${specFile} was rejected:`);
 
         for (const message of errors) {
-            console.error(`  ${message}`);
+            console.error(`  ${printable(message)}`);
         }
 
         process.exit(1);

@@ -1,4 +1,4 @@
-import { NAME_MAPS } from './name-maps.mjs';
+import { walkSpec } from './spec-walk.mjs';
 
 /**
  * The generator resolves references itself, so a reference may only lead to a place the other checks read:
@@ -40,26 +40,21 @@ const checkMapping = (path, mapping) =>
     );
 
 /**
- * @param {unknown} node any value of the parsed spec
- * @param {string} path where `node` sits in the spec, used in the messages
- * @param {boolean} childrenAreNames whether the keys of `node` are names rather than keywords
+ * @param {unknown} node
+ * @param {import('./spec-walk.mjs').SpecContext} context
  * @returns {string[]}
  */
-function walk(node, path, childrenAreNames = false) {
-    if (node === null || typeof node !== 'object') {
+function visit(node, { path, key, isKeyword }) {
+    if (!isKeyword) {
         return [];
     }
-
-    return Object.entries(node).flatMap(([key, value]) => {
-        const childPath = `${path}.${key}`;
-        const isKeyword = !childrenAreNames && !Array.isArray(node);
-        return [
-            ...(isKeyword && REFERENCE_KEYS.has(key) ? checkReference(childPath, value) : []),
-            ...(isKeyword && RESOLUTION_KEYS.has(key) ? [`${childPath}: keyword is not allowed`] : []),
-            ...(isKeyword && key === 'discriminator' ? checkMapping(`${childPath}.mapping`, value?.mapping) : []),
-            ...walk(value, childPath, isKeyword && NAME_MAPS.has(key)),
-        ];
-    });
+    if (REFERENCE_KEYS.has(key)) {
+        return checkReference(path, node);
+    }
+    if (RESOLUTION_KEYS.has(key)) {
+        return [`${path}: keyword is not allowed`];
+    }
+    return key === 'discriminator' ? checkMapping(`${path}.mapping`, node?.mapping) : [];
 }
 
 /**
@@ -82,5 +77,5 @@ const checkInlineOnly = (spec) => [
  * @returns {string[]}
  */
 export function checkReferences(spec) {
-    return [...walk(spec, '$'), ...checkInlineOnly(spec)];
+    return [...walkSpec(spec, visit), ...checkInlineOnly(spec)];
 }

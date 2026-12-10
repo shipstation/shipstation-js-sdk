@@ -1,9 +1,10 @@
-import { NAME_MAPS } from './name-maps.mjs';
+import { walkSpec } from './spec-walk.mjs';
 
 /**
  * Most spec strings reach the generated code inside a quoted literal written with `{{value}}`, which HTML-escapes
  * quotes: there a backslash is the only way to end the string early, and a line break the only way out of a `//`
- * comment. Values the templates render unquoted (enum values, enum varnames) are guarded by their own checks.
+ * comment. Values the templates render unquoted (enum values and varnames, response codes, schema types) are
+ * guarded by their own checks.
  */
 const ESCAPE_CHARS = /[\\\p{Cc}\p{Zl}\p{Zp}]/u;
 
@@ -23,34 +24,30 @@ const EXAMPLE_KEYS = new Set(['example', 'examples']);
 const FREE_TEXT_MAPS = new Set(['scopes']);
 
 /**
+ * @param {unknown} node
+ * @param {import('./spec-walk.mjs').SpecContext} context
+ * @returns {string[]}
+ */
+function visit(node, context) {
+    const errors =
+        context.key !== undefined && ESCAPE_CHARS.test(context.key)
+            ? [`${context.path}: key contains a backslash or control character`]
+            : [];
+    if (typeof node !== 'string') {
+        return errors;
+    }
+
+    const isFreeText = context.isKeyword ? FREE_TEXT_KEYS.has(context.key) : FREE_TEXT_MAPS.has(context.nameMap);
+    return !isFreeText && ESCAPE_CHARS.test(node)
+        ? [...errors, `${context.path}: backslash or control character in ${JSON.stringify(node.slice(0, 80))}`]
+        : errors;
+}
+
+/**
  * CHECK: backslashes, control characters and line separators in any key, and in any string outside free text.
- * @param {unknown} node any value of the parsed spec
- * @param {string} path where `node` sits in the spec, used in the messages
- * @param {string} [key] key `node` is stored under
- * @param {string} [parentKey] key of the map holding `node`, set when `key` is a name rather than a keyword
+ * @param {object} spec the parsed spec
  * @returns {string[]} one message per offending string or key
  */
-export function checkEscapeChars(node, path = '$', key = undefined, parentKey = undefined) {
-    const isKeyword = parentKey === undefined && key !== undefined;
-
-    if (isKeyword && EXAMPLE_KEYS.has(key)) {
-        return [];
-    }
-
-    if (typeof node === 'string') {
-        const isFreeText = isKeyword ? FREE_TEXT_KEYS.has(key) : FREE_TEXT_MAPS.has(parentKey);
-        return !isFreeText && ESCAPE_CHARS.test(node)
-            ? [`${path}: backslash or control character in ${JSON.stringify(node.slice(0, 80))}`]
-            : [];
-    }
-
-    if (node === null || typeof node !== 'object') {
-        return [];
-    }
-
-    const nameMap = isKeyword && NAME_MAPS.has(key) ? key : undefined;
-    return Object.entries(node).flatMap(([childKey, value]) => [
-        ...(ESCAPE_CHARS.test(childKey) ? [`${path}.${childKey}: key contains a backslash or control character`] : []),
-        ...checkEscapeChars(value, `${path}.${childKey}`, childKey, nameMap),
-    ]);
+export function checkEscapeChars(spec) {
+    return walkSpec(spec, visit, (context) => context.isKeyword && EXAMPLE_KEYS.has(context.key));
 }
