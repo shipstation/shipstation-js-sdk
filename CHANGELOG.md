@@ -1,3 +1,9 @@
+## [1.10.0](https://github.com/shipstation/shipstation-js-sdk/compare/v1.9.0...v1.10.0) (2026-12-14)
+
+### Features
+
+* added spec security checks ([#42](https://github.com/shipstation/shipstation-js-sdk/issues/42)) ([1f8e2bd](https://github.com/shipstation/shipstation-js-sdk/commit/1f8e2bdff97a786c8204f24f97efdee5d893b5d3))
+
 ## [1.9.0](https://github.com/shipstation/shipstation-js-sdk/compare/v1.8.1...v1.9.0) (2026-12-10)
 
 ### Features
