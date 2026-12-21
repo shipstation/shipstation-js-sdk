@@ -24937,7 +24937,13 @@ components:
         type: array
         items:
           $ref: '#/components/schemas/se_id'
-        description: Array of label IDs
+        example:
+          - se-987654321
+          - se-123456789
+          - se-793182465
+      description: >-
+        Array of label IDs. To filter by more than one label, repeat the
+        parameter once for each ID.
 
     manifest_id_path_param:
       name: manifest_id
